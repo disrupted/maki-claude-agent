@@ -2,6 +2,16 @@ name: Release
 
 on:
   workflow_dispatch:
+    inputs:
+      bump:
+        description: SemVer part to raise
+        type: choice
+        required: true
+        default: patch
+        options:
+          - patch
+          - minor
+          - major
 
 concurrency:
   group: release
@@ -17,22 +27,24 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
-      prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
       - uses: actions/checkout@v7
       - id: version
+        env:
+          BUMP: ${{ inputs.bump }}
         run: |
-          version=$(python3 -c 'import tomllib; print(tomllib.load(open("sidecar/Cargo.toml", "rb"))["package"]["version"])')
+          current=$(python3 -c 'import tomllib; print(tomllib.load(open("sidecar/Cargo.toml", "rb"))["package"]["version"])')
+          IFS=. read -r major minor patch <<< "$current"
+          case "$BUMP" in
+            major) version="$((major + 1)).0.0" ;;
+            minor) version="$major.$((minor + 1)).0" ;;
+            patch) version="$major.$minor.$((patch + 1))" ;;
+          esac
           if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
-            echo "::error::tag v$version already exists, raise the version in sidecar/Cargo.toml"
+            echo "::error::tag v$version already exists"
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          if [[ "$version" == *-* ]]; then
-            echo "prerelease=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "prerelease=false" >> "$GITHUB_OUTPUT"
-          fi
 
   build:
     needs: prepare
@@ -50,6 +62,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
+      - run: .github/set-version.sh "${{ needs.prepare.outputs.version }}"
       - uses: jdx/mise-action@v5
         with:
           install_args: rust
@@ -83,6 +96,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
+      - run: .github/set-version.sh "$VERSION"
       - uses: actions/download-artifact@v8
         with:
           path: dist
@@ -110,12 +125,6 @@ jobs:
           git push origin HEAD:refs/heads/main
           git push origin "v$VERSION"
       - name: Create GitHub release
-        run: |
-          flags=()
-          if [[ "${{ needs.prepare.outputs.prerelease }}" == true ]]; then
-            flags+=(--prerelease)
-          fi
-          gh release create "v$VERSION" dist/maki-claude-agent-* --verify-tag --title "v$VERSION" --generate-notes "${flags[@]}"
+        run: gh release create "v$VERSION" dist/maki-claude-agent-* --verify-tag --title "v$VERSION" --generate-notes
       - name: Move stable
-        if: needs.prepare.outputs.prerelease == 'false'
         run: git push origin HEAD:refs/heads/stable
