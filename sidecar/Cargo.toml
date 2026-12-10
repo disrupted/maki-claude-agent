@@ -1,0 +1,25 @@
+[package]
+name = "maki-claude-agent"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum = "0.8.9"
+clap = { version = "4.6.10", features = ["derive"] }
+getrandom = "0.4.3"
+libc = "0.2.191"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.11.2"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "process", "io-util", "net", "sync", "time", "signal"] }
+tokio-stream = "0.1.19"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+uuid = { version = "1.29.3", features = ["v4"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
+reqwest = { version = "0.13.5", default-features = false, features = ["json"] }
+toml = "1.2.3"

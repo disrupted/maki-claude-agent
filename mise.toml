@@ -1,0 +1,22 @@
+[tools]
+# bump only after `mise run test:live` passes on the new version, together with TESTED_CLI in sidecar/src/main.rs
+claude = "2.1.331"
+rust = { version = "1.100.0", components = ["clippy", "rustfmt"] }
+cargo-nextest = "latest"
+stylua = "2.6.0"
+
+[tasks.lint]
+run = [
+  "cargo fmt --all --check",
+  "cargo clippy --workspace --all-targets -- -D warnings",
+  "cargo fmt --manifest-path plugin-tests/Cargo.toml --check",
+  "cargo clippy --manifest-path plugin-tests/Cargo.toml --all-targets -- -D warnings",
+  "stylua --check lua plugin",
+]
+
+[tasks.test]
+run = ["cargo build -q -p fake-claude", "cargo nextest run", "cargo nextest run --manifest-path plugin-tests/Cargo.toml"]
+
+[tasks."test:live"]
+description = "Spends Claude subscription quota"
+run = "cargo nextest run --profile live"

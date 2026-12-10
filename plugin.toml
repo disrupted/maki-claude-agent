@@ -1,0 +1,9 @@
+min_maki_version = "0.7.4"
+providers = ["claude-agent"]
+
+[permissions]
+fs_read = true
+fs_write = true
+net = true
+run = true
+net_hosts = ["127.0.0.1", "github.com", "release-assets.githubusercontent.com"]

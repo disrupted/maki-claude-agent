@@ -1,0 +1,121 @@
+name: Release
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  MISE_AUTO_INSTALL: false
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: version
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("sidecar/Cargo.toml", "rb"))["package"]["version"])')
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
+            echo "::error::tag v$version already exists, raise the version in sidecar/Cargo.toml"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ "$version" == *-* ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: prepare
+    strategy:
+      matrix:
+        include:
+          - runner: macos-latest
+            targets: aarch64-apple-darwin x86_64-apple-darwin
+          - runner: ubuntu-24.04
+            targets: x86_64-unknown-linux-musl
+          - runner: ubuntu-24.04-arm
+            targets: aarch64-unknown-linux-musl
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: rust
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: rustup target add ${{ matrix.targets }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.targets }}
+      - run: |
+          mkdir dist
+          for target in ${{ matrix.targets }}; do
+            cargo build --release --locked -p maki-claude-agent --target "$target"
+            cp "target/$target/release/maki-claude-agent" "dist/maki-claude-agent-$target"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.runner }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Write release.lua
+        run: |
+          {
+            echo "return {"
+            echo "  version = \"$VERSION\","
+            echo "  sha256 = {"
+            for target in aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-musl x86_64-unknown-linux-musl; do
+              hash=$(sha256sum "dist/maki-claude-agent-$target" | cut -d' ' -f1)
+              echo "    [\"$target\"] = \"$hash\","
+            done
+            echo "  },"
+            echo "}"
+          } > lua/claude_agent/release.lua
+          cat lua/claude_agent/release.lua
+      - name: Commit, tag and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "chore(release): v$VERSION"
+          git tag "v$VERSION"
+          git push origin HEAD:refs/heads/main
+          git push origin "v$VERSION"
+      - name: Create GitHub release
+        run: |
+          flags=()
+          if [[ "${{ needs.prepare.outputs.prerelease }}" == true ]]; then
+            flags+=(--prerelease)
+          fi
+          gh release create "v$VERSION" dist/maki-claude-agent-* --verify-tag --title "v$VERSION" --generate-notes "${flags[@]}"
+      - name: Move stable
+        if: needs.prepare.outputs.prerelease == 'false'
+        run: git push origin HEAD:refs/heads/stable
