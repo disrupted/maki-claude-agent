@@ -108,7 +108,7 @@ pub fn args(launch: &Launch) -> Vec<String> {
     }
     args.extend([
         "--thinking-display".into(),
-        "summarized".into(),
+        launch.config.display.cli_flag().into(),
         "--mcp-config".into(),
         json!({"mcpServers": {mcp::SERVER: {"type": "sdk", "name": mcp::SERVER}}}).to_string(),
         "--session-id".into(),
@@ -884,6 +884,7 @@ fn on_user(event: &Value) -> Result<(), Stop> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::anthropic::Display;
 
     #[test]
     fn the_cache_ttl_comes_from_what_a_response_wrote() {
@@ -932,6 +933,7 @@ mod tests {
                 tools: Vec::new(),
                 effort: effort.map(str::to_owned),
                 max_tokens: None,
+                display: Display::Summarized,
             },
             session_id: "s-new".into(),
             resume: None,
@@ -969,6 +971,17 @@ mod tests {
         assert!(on_user(&echo("[Image: source: /tmp/x.png]")).is_ok());
         assert!(on_user(&echo(MISSING_RESULT)).is_err());
         assert!(on_user(&echo("<persisted-output>\nsaved to x")).is_err());
+    }
+
+    #[test]
+    fn progress_updates_launch_with_omitted_display() {
+        let mut launch = launch(None);
+        launch.config.display = Display::Updates;
+        assert!(
+            args(&launch)
+                .join(" ")
+                .contains("--thinking-display omitted")
+        );
     }
 
     #[test]

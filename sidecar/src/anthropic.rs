@@ -129,6 +129,31 @@ pub struct Config {
     pub tools: Vec<Value>,
     pub effort: Option<String>,
     pub max_tokens: Option<u64>,
+    pub display: Display,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Display {
+    #[default]
+    Summarized,
+    Updates,
+}
+
+impl Display {
+    fn parse(thinking: Option<&Value>) -> Self {
+        match thinking.and_then(|t| t["display"].as_str()) {
+            Some("updates") => Self::Updates,
+            _ => Self::Summarized,
+        }
+    }
+
+    /// The CLI's `omitted` asks the API for `updates` on models that write progress updates.
+    pub fn cli_flag(self) -> &'static str {
+        match self {
+            Self::Summarized => "summarized",
+            Self::Updates => "omitted",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -168,6 +193,7 @@ impl TurnRequest {
             .get("output_config")
             .and_then(|c| c["effort"].as_str())
             .map(str::to_owned);
+        let display = Display::parse(body.get("thinking"));
         let max_tokens = match body.get("max_tokens") {
             None | Some(Value::Null) => None,
             Some(value) => match value.as_u64() {
@@ -189,6 +215,7 @@ impl TurnRequest {
                 tools,
                 effort,
                 max_tokens,
+                display,
             },
             messages,
         })
@@ -292,6 +319,7 @@ mod tests {
         assert_eq!(req.config.system, "be brief");
         assert_eq!(req.config.effort.as_deref(), Some("low"));
         assert_eq!(req.config.max_tokens, Some(32768));
+        assert_eq!(req.config.display, Display::Summarized);
         assert_eq!(
             req.config.tools,
             vec![

@@ -410,9 +410,9 @@ struct Change {
     tools: Option<Vec<Value>>,
 }
 
-/// `None` when only a new process can serve `to`: another model or system prompt, or `max_tokens` going back to the default.
+/// `None` when only a new process can serve `to`: another model, system prompt or thinking display, or `max_tokens` going back to the default.
 fn live_change(from: &Config, to: &Config) -> Option<Option<Change>> {
-    if from.model != to.model || from.system != to.system {
+    if from.model != to.model || from.system != to.system || from.display != to.display {
         return None;
     }
     let mut flags = Map::new();
@@ -510,6 +510,7 @@ async fn reconfigure(commands: &mpsc::Sender<Command>, change: Change) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::anthropic::Display;
 
     fn config(effort: Option<&str>, max_tokens: Option<u64>, tools: &[&str]) -> Config {
         Config {
@@ -518,6 +519,7 @@ mod tests {
             tools: tools.iter().map(|t| json!({"name": t})).collect(),
             effort: effort.map(str::to_owned),
             max_tokens,
+            display: Display::Summarized,
         }
     }
 
@@ -552,6 +554,9 @@ mod tests {
         assert_eq!(live_change(&low, &other), None);
         let mut other = low.clone();
         other.system = "be verbose".into();
+        assert_eq!(live_change(&low, &other), None);
+        let mut other = low.clone();
+        other.display = Display::Updates;
         assert_eq!(live_change(&low, &other), None);
         assert_eq!(live_change(&low, &config(Some("low"), None, &[])), None);
     }

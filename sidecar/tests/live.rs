@@ -51,12 +51,12 @@ fn system_prompt() -> String {
     prompt
 }
 
-fn body(messages: &[Value], effort: &str, max_tokens: u64) -> Value {
+fn body(messages: &[Value], effort: &str, max_tokens: u64, display: &str) -> Value {
     json!({
         "model": MODEL,
         "max_tokens": max_tokens,
         "stream": true,
-        "thinking": {"type": "adaptive", "display": "summarized"},
+        "thinking": {"type": "adaptive", "display": display},
         "output_config": {"effort": effort},
         "system": [{"type": "text", "text": system_prompt(), "cache_control": {"type": "ephemeral"}}],
         "tools": [{
@@ -86,6 +86,7 @@ struct Live {
     state: tempfile::TempDir,
     project: Project,
     spent: u64,
+    display: &'static str,
 }
 
 impl Live {
@@ -99,6 +100,7 @@ impl Live {
             state,
             project,
             spent: 0,
+            display: "summarized",
         }
     }
 
@@ -120,7 +122,7 @@ impl Live {
     ) -> Reply {
         let reply = self
             .sidecar
-            .post(session, &body(messages, effort, max_tokens))
+            .post(session, &body(messages, effort, max_tokens, self.display))
             .await;
         assert_eq!(reply.status, 200, "{:?}", reply.error);
         assert!(reply.error.is_none(), "{:?}", reply.error);
@@ -302,6 +304,66 @@ async fn an_import_replays_signed_thinking() {
 }
 
 #[tokio::test]
+async fn progress_updates_hide_the_reasoning() {
+    let mut l = Live::start();
+    l.display = "updates";
+    let s = session();
+    let files = [
+        (
+            "a.txt",
+            "The next file is named after 7^7 mod 13, like 5.txt.",
+        ),
+        (
+            "6.txt",
+            "The next file is named after 3^20 mod 17, like 5.txt.",
+        ),
+        ("13.txt", "The answer is 42."),
+    ];
+    let mut messages = vec![user(
+        "Read a.txt with the read tool and follow the clues file by file until you find the answer. Then say the answer.",
+    )];
+    let mut hidden = 0;
+    for _ in 0..6 {
+        let reply = l.turn(&s, &messages, "high").await;
+        let blocks = reply.blocks();
+        for (i, block) in blocks.iter().enumerate() {
+            if block["type"] != "thinking" {
+                continue;
+            }
+            if block["thinking"].as_str().unwrap_or_default().is_empty() {
+                hidden += 1;
+            } else {
+                assert_eq!(
+                    blocks.get(i + 1).map(|b| &b["type"]),
+                    Some(&json!("tool_use")),
+                    "thinking text that is not a progress update: {blocks:?}"
+                );
+            }
+        }
+        messages.push(reply.assistant());
+        if reply.stop_reason() != "tool_use" {
+            assert!(text(&reply).contains("42"), "{}", text(&reply));
+            assert!(hidden > 0, "no empty reasoning block");
+            return;
+        }
+        let results: Vec<Value> = blocks
+            .iter()
+            .filter(|b| b["type"] == "tool_use")
+            .map(|b| {
+                let path = b["input"]["path"].as_str().unwrap_or_default();
+                let content = files
+                    .iter()
+                    .find(|(name, _)| path.rsplit('/').next() == Some(name))
+                    .map_or("no such file", |(_, content)| content);
+                json!({"type": "tool_result", "tool_use_id": b["id"], "content": content})
+            })
+            .collect();
+        messages.push(json!({"role": "user", "content": results}));
+    }
+    panic!("no answer after 6 turns");
+}
+
+#[tokio::test]
 async fn a_cancelled_answer_forks_on_the_next_request() {
     let mut l = Live::start();
     let s = session();
@@ -315,6 +377,7 @@ async fn a_cancelled_answer_forks_on_the_next_request() {
                 &[hi.clone(), first.assistant(), count.clone()],
                 "low",
                 32768,
+                "summarized",
             ),
             "content_block_delta",
             20,

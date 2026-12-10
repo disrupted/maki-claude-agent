@@ -92,7 +92,9 @@ maki's subagents send their requests with the parent's session id, and nothing i
 
 ### Changing settings on a running process
 
-maki's thinking level becomes the CLI's effort, and maki's `max_tokens` becomes the CLI's output limit. On a warm process the sidecar changes both before the next user message, and the CLI applies them in place. Another model or system prompt needs a new process, which forks.
+maki's thinking level becomes the CLI's effort, and maki's `max_tokens` becomes the CLI's output limit. On a warm process the sidecar changes both before the next user message, and the CLI applies them in place. Another model, system prompt or thinking display needs a new process, which forks.
+
+maki's `thinking_display = "updates"` asks the API for empty reasoning and readable [progress updates](https://platform.claude.com/docs/en/build-with-claude/thinking#progress-updates). maki then shows any thinking text as a progress update. The CLI has no `updates` value. Its `omitted` sends `updates` with the beta header for models that write progress updates, so the sidecar passes `omitted`. With `summarized`, maki would show the reasoning itself as progress updates.
 
 ## Tools
 
@@ -152,7 +154,7 @@ How the sidecar starts the CLI:
 -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages
 --model <id> --permission-prompt-tool stdio --permission-mode default
 --strict-mcp-config --setting-sources "" --disable-slash-commands --no-chrome --tools ""
---system-prompt-file <maki system prompt> --system-prompt-snapshot off --effort <level> --thinking-display summarized
+--system-prompt-file <maki system prompt> --system-prompt-snapshot off --effort <level> --thinking-display <summarized|omitted>
 --mcp-config '{"mcpServers":{"maki":{"name":"maki","type":"sdk"}}}'
 --session-id <new uuid> [--resume <cc-session> --fork-session --resume-session-at <uuid>]
 ```
