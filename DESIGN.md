@@ -112,7 +112,7 @@ The CLI's own tools are turned off. The sidecar serves maki's tools as an MCP se
 
 **Divergence.** Sometimes the CLI changes its own history so it no longer matches maki's. Examples are a placeholder for a missing tool result, or a synthetic answer after the API rejected an image. The sidecar stops that process, forgets its history after that point, and the next request forks or imports. One change is harmless and ignored: the CLI notes where it saved each image.
 
-**Errors.** API errors keep their HTTP status, so maki's retries work as for any provider. An authentication error suggests `claude auth login`. A problem with the process itself, such as an exit or a failed import, is a 403, which maki doesn't retry. A divergence is a 500, which maki retries, and the retry forks. A failed turn always stops its process.
+**Errors.** API errors keep their HTTP status, so maki's retries work as for any provider. An authentication error suggests `claude auth login`. An error claude reports as a server error without a status, such as a dropped connection, is a 500, which maki retries. A problem with the process itself, such as an exit or a failed import, is a 403, which maki doesn't retry. A divergence is a 500, which maki retries, and the retry forks. A failed turn always stops its process.
 
 **Abort.** maki aborts a turn by closing the connection. The sidecar only notices this when it writes, so it sends a ping every 2 seconds while the CLI is quiet. It then interrupts the CLI and stops the process, because the CLI keeps the cut-off answer in its history.
 

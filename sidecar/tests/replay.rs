@@ -751,6 +751,27 @@ async fn api_errors_from_claude_keep_their_status() {
     );
 }
 
+#[tokio::test]
+async fn a_dropped_connection_is_an_error_maki_retries() {
+    let dropped = "API Error: Connection dropped (ECONNRESET). A VPN, firewall, or security software can cause this. Check those or switch networks, then try again.";
+    let script = Script::default()
+        .recv_user(text("hi"))
+        .handshake()
+        .send(json!({"type": "assistant", "parent_tool_use_id": null, "session_id": SESSION, "uuid": "e-0", "error": "server_error", "message": {
+            "id": "e", "role": "assistant", "model": "<synthetic>", "content": [{"type": "text", "text": dropped}],
+        }}))
+        .send(json!({"type": "result", "subtype": "success", "is_error": true, "api_error_status": null, "session_id": SESSION,
+            "result": dropped}));
+    let h = start(&[script], &[]);
+    let reply = h
+        .sidecar
+        .post(SESSION, &maki_body(json!([user("hi")])))
+        .await;
+    let error = reply.error.expect("an error");
+    assert_eq!(error["error"]["type"], "api_error");
+    assert_eq!(error["error"]["message"], dropped);
+}
+
 fn overage_event() -> Value {
     json!({"type": "rate_limit_event", "session_id": SESSION, "rate_limit_info": {
         "status": "allowed", "rateLimitType": "five_hour", "isUsingOverage": true, "resetsAt": 4102444800u64,

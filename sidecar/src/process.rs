@@ -328,7 +328,7 @@ struct Actor {
     last_output: Instant,
     aborting: Option<Instant>,
     interrupted: bool,
-    api_error: Option<String>,
+    api_error: Option<(String, String)>,
     tools_wait: Option<(Instant, oneshot::Sender<Result<(), String>>)>,
     pending: HashMap<String, oneshot::Sender<Result<Value, String>>>,
     next_control: u64,
@@ -679,8 +679,8 @@ impl Actor {
         let message = &event["message"];
         if message["model"] == "<synthetic>" {
             let text = message["content"][0]["text"].as_str().unwrap_or_default();
-            if event["error"].is_string() {
-                self.api_error = Some(text.to_owned());
+            if let Some(kind) = event["error"].as_str() {
+                self.api_error = Some((kind.to_owned(), text.to_owned()));
                 return Ok(());
             }
             return Err(diverged(text));
@@ -733,7 +733,7 @@ impl Actor {
     }
 
     fn on_result(&mut self, event: &Value) -> Result<(), Stop> {
-        let api_error = self.api_error.take();
+        let (kind, api_error) = self.api_error.take().unzip();
         if self.sink.is_some() {
             let detail = event["result"]
                 .as_str()
@@ -748,6 +748,9 @@ impl Actor {
             let status = event["api_error_status"].as_u64();
             if status.is_some() {
                 return Err(Stop::Failed(ApiError::from_cli(status, &detail)));
+            }
+            if kind.as_deref() == Some("server_error") {
+                return Err(Stop::Failed(ApiError::internal(detail)));
             }
             return Err(fail(format!("claude ended the turn early: {detail}")));
         }
