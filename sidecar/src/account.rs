@@ -57,6 +57,7 @@ struct State {
     models: Option<Value>,
     usage: Option<(Instant, Value)>,
     asked: Option<Instant>,
+    last_empty: bool,
     plan: Option<String>,
     scoped_model: Option<String>,
     windows: HashMap<String, (Instant, Value)>,
@@ -95,7 +96,8 @@ impl Account {
                 _ => None,
             };
         }
-        if has_limits(&usage) {
+        state.last_empty = !has_limits(&usage);
+        if !state.last_empty {
             state.usage = Some((Instant::now(), usage));
         } else {
             warn!(
@@ -107,6 +109,12 @@ impl Account {
 
     pub fn asked_age(&self) -> Option<Duration> {
         self.state.lock().unwrap().asked.map(|at| at.elapsed())
+    }
+
+    /// True before the first answer and after an answer without limits.
+    pub fn lacks_limits(&self) -> bool {
+        let state = self.state.lock().unwrap();
+        state.asked.is_none() || state.last_empty
     }
 
     /// The limits in maki's `fetch_usage` shape, with rate limit events newer than the last `get_usage` applied.

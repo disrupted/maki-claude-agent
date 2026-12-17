@@ -606,6 +606,40 @@ async fn live_processes_answer_get_usage_and_newer_rate_limit_events_win() {
 }
 
 #[tokio::test]
+async fn a_probe_without_limits_is_retried_until_one_has_them() {
+    let refused = Script::default()
+        .recv_request("usage", "get_usage")
+        .recv_request("models", "initialize")
+        .respond(
+            "usage",
+            json!({"subscription_type": "max", "rate_limits_available": true, "rate_limits": null}),
+        )
+        .respond("models", json!({"models": []}));
+    let answered = Script::default()
+        .recv_request("usage", "get_usage")
+        .recv_request("models", "initialize")
+        .respond("usage", get_usage(40, 7))
+        .respond("models", json!({"models": []}));
+    let h = start_with(&[refused, answered], &[], &["--usage-fresh-secs", "0"]);
+
+    let usage = h.sidecar.client("usage");
+    assert_eq!(
+        usage.out["body"]["limits"][0]["label"], "Limits",
+        "{}",
+        usage.stderr
+    );
+    for _ in 0..2 {
+        let usage = h.sidecar.client("usage");
+        assert_eq!(
+            usage.out["body"]["limits"][0]["percentage"], 40,
+            "{}",
+            usage.stderr
+        );
+    }
+    assert_eq!(h.sidecar.logged("the usage probe failed"), 0);
+}
+
+#[tokio::test]
 async fn a_failed_probe_is_an_api_error() {
     let probe = Script::default()
         .recv_request("usage", "get_usage")

@@ -19,7 +19,6 @@ const REAP_INTERVAL: Duration = Duration::from_secs(30);
 const SINK_CAPACITY: usize = 64;
 const SAVE_WAIT: Duration = Duration::from_secs(2);
 const SAVE_POLL: Duration = Duration::from_millis(25);
-const USAGE_FRESH: Duration = Duration::from_secs(30);
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub struct Settings {
@@ -27,6 +26,7 @@ pub struct Settings {
     pub cwd: PathBuf,
     pub session_max_age: Duration,
     pub silence_timeout: Duration,
+    pub usage_fresh: Duration,
 }
 
 pub struct Registry {
@@ -121,9 +121,10 @@ impl Registry {
             .ok_or_else(|| ApiError::internal("claude listed no models"))
     }
 
-    /// Fresh limits come from the cache, then from an idle live process, then from a probe if nothing is known yet.
+    /// Fresh limits come from the cache, then from an idle live process, then from a probe while the last answer had none.
     pub async fn usage(&self) -> Result<Value, ApiError> {
-        let fresh = |a: &Account| a.asked_age().is_some_and(|age| age < USAGE_FRESH);
+        let usage_fresh = self.settings.usage_fresh;
+        let fresh = |a: &Account| a.asked_age().is_some_and(|age| age < usage_fresh);
         if !fresh(&self.account) {
             match self.live_usage().await {
                 Some(Ok(usage)) => self.account.record_usage(usage),
@@ -131,8 +132,12 @@ impl Registry {
                 None => {}
             }
         }
-        if self.account.asked_age().is_none() {
-            self.account.probe(|a| a.asked_age().is_some()).await?;
+        if !fresh(&self.account) && self.account.lacks_limits() {
+            let asked_before = self.account.asked_age().is_some();
+            match self.account.probe(fresh).await {
+                Err(err) if asked_before => warn!("the usage probe failed: {}", err.message),
+                result => result?,
+            }
         }
         self.account
             .usage()

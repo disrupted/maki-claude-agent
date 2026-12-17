@@ -134,7 +134,7 @@ The plugin is a maki package. `plugin/claude_agent.lua` declares the settings an
 
 **Models.** The sidecar asks the CLI which models the account has, without a model call, and keeps the list while it runs.
 
-**Usage limits.** The sidecar asks an idle CLI process for the plan's usage limits. Before any process has answered, a short probe process answers instead. Answers stay fresh for 30 seconds. The CLI fetches them from Anthropic with its own login. Per-model weekly limits, such as Fable's, come from the CLI's answer and are never hardcoded. Rate limit events report that window without a model name, so the sidecar labels it with the one model an earlier answer named, and leaves it out when it knows none or several.
+**Usage limits.** The sidecar asks an idle CLI process for the plan's usage limits. Without an idle process, a short probe process answers instead, until one answer had limits. Anthropic's usage endpoint sometimes refuses the CLI, and then the answer has none. Answers stay fresh for 30 seconds, so a refused answer is retried on the next request after that. The CLI fetches them from Anthropic with its own login. Per-model weekly limits, such as Fable's, come from the CLI's answer and are never hardcoded. Rate limit events report that window without a model name, so the sidecar labels it with the one model an earlier answer named, and leaves it out when it knows none or several.
 
 **Usage credits.** The plugin doesn't restrict them. Whether a turn may use them is the account's setting, as for every other use of Claude Code. Anthropic's refusals for missing credits reach maki as billing errors, which maki doesn't retry.
 

@@ -73,6 +73,8 @@ struct Serve {
     state_dir: Option<PathBuf>,
     #[arg(long, default_value_t = 600, hide = true)]
     silence_timeout_secs: u64,
+    #[arg(long, default_value_t = 30, hide = true)]
+    usage_fresh_secs: u64,
 }
 
 #[derive(Serialize)]
@@ -162,6 +164,7 @@ async fn serve(args: Serve) -> std::io::Result<()> {
         cwd,
         session_max_age: Duration::from_secs(args.session_max_age_secs),
         silence_timeout: Duration::from_secs(args.silence_timeout_secs),
+        usage_fresh: Duration::from_secs(args.usage_fresh_secs),
     };
     let registry = Arc::new(Registry::new(settings, store)?);
     registry.spawn_reaper();
