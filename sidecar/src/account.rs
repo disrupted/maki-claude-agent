@@ -39,6 +39,7 @@ const WINDOWS: &[(&str, &str)] = &[
     ("seven_day_sonnet", "Weekly (Sonnet)"),
     ("seven_day_opus", "Weekly (Opus)"),
 ];
+const SCOPED_WINDOW: &str = "seven_day_overage_included";
 
 pub struct Probe {
     pub claude: PathBuf,
@@ -57,6 +58,7 @@ struct State {
     usage: Option<(Instant, Value)>,
     asked: Option<Instant>,
     plan: Option<String>,
+    scoped_model: Option<String>,
     windows: HashMap<String, (Instant, Value)>,
 }
 
@@ -87,6 +89,12 @@ impl Account {
         if let Some(plan) = usage["subscription_type"].as_str() {
             state.plan = Some(plan_name(plan));
         }
+        if let Some(names) = scoped_models(&usage["rate_limits"]) {
+            state.scoped_model = match names.as_slice() {
+                [name] => Some((*name).to_owned()),
+                _ => None,
+            };
+        }
         if has_limits(&usage) {
             state.usage = Some((Instant::now(), usage));
         } else {
@@ -115,7 +123,11 @@ impl Account {
             state.asked?;
             json!({"limits": [{"label": "Limits", "detail": UNAVAILABLE}]})
         } else {
-            usage_view(state.usage.as_ref().map(|(_, u)| u), &newer)
+            usage_view(
+                state.usage.as_ref().map(|(_, u)| u),
+                &newer,
+                state.scoped_model.as_deref(),
+            )
         };
         if let Some(plan) = &state.plan {
             view["plan"] = plan.clone().into();
@@ -249,12 +261,40 @@ fn limit_label(limit: &Value) -> String {
         Some("session") => LABEL_SESSION.into(),
         Some("weekly_all") => LABEL_WEEK.into(),
         Some("weekly_scoped") => match limit["scope"]["model"]["display_name"].as_str() {
-            Some(name) => format!("Weekly ({name})"),
+            Some(name) => scoped_label(name),
             None => "Weekly".into(),
         },
         Some(other) => other.into(),
         None => "Limit".into(),
     }
+}
+
+fn scoped_label(model: &str) -> String {
+    format!("Weekly ({model})")
+}
+
+/// The models with their own weekly limit, or `None` when the answer doesn't say, as in answers built from response headers.
+fn scoped_models(rate_limits: &Value) -> Option<Vec<&str>> {
+    let rows = rate_limits["limits"].as_array();
+    let scoped = rate_limits["model_scoped"].as_array();
+    if rows.is_none() && scoped.is_none() {
+        return None;
+    }
+    let mut names: Vec<&str> = rows
+        .into_iter()
+        .flatten()
+        .filter(|l| l["kind"] == "weekly_scoped")
+        .filter_map(|l| l["scope"]["model"]["display_name"].as_str())
+        .chain(
+            scoped
+                .into_iter()
+                .flatten()
+                .filter_map(|m| m["display_name"].as_str()),
+        )
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    Some(names)
 }
 
 fn spent(amount: f64, exponent: Option<u64>, currency: Option<&str>) -> String {
@@ -301,12 +341,17 @@ fn plan_name(plan: &str) -> String {
 }
 
 fn has_limits(usage: &Value) -> bool {
-    !usage_view(Some(usage), &HashMap::new())["limits"]
+    !usage_view(Some(usage), &HashMap::new(), None)["limits"]
         .as_array()
         .is_none_or(Vec::is_empty)
 }
 
-fn usage_view(usage: Option<&Value>, newer: &HashMap<&str, &Value>) -> Value {
+/// Rate limit events name no model for the per-model window, so it takes `scoped_model` from an earlier answer.
+fn usage_view(
+    usage: Option<&Value>,
+    newer: &HashMap<&str, &Value>,
+    scoped_model: Option<&str>,
+) -> Value {
     let null = Value::Null;
     let rate_limits = usage.map_or(&null, |u| &u["rate_limits"]);
     let mut limits: Vec<Value> = rate_limits["limits"]
@@ -330,8 +375,25 @@ fn usage_view(usage: Option<&Value>, newer: &HashMap<&str, &Value>) -> Value {
                 window["resets_at"].clone(),
             ))
         }));
+        limits.extend(
+            rate_limits["model_scoped"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|m| {
+                    Some(limit(
+                        scoped_label(m["display_name"].as_str()?),
+                        m["utilization"].as_f64()?,
+                        m["resets_at"].clone(),
+                    ))
+                }),
+        );
     }
-    for (kind, label) in WINDOWS {
+    let windows = WINDOWS
+        .iter()
+        .map(|(kind, label)| (*kind, (*label).to_owned()))
+        .chain(scoped_model.map(|model| (SCOPED_WINDOW, scoped_label(model))));
+    for (kind, label) in windows {
         let Some(window) = newer.get(kind) else {
             continue;
         };
@@ -341,8 +403,8 @@ fn usage_view(usage: Option<&Value>, newer: &HashMap<&str, &Value>) -> Value {
         let reset_at = window["resetsAt"]
             .as_u64()
             .map_or(Value::Null, |secs| (secs * 1000).into());
-        let updated = limit(*label, fraction * 100.0, reset_at);
-        match limits.iter_mut().find(|l| l["label"] == *label) {
+        let updated = limit(label.as_str(), fraction * 100.0, reset_at);
+        match limits.iter_mut().find(|l| l["label"] == label) {
             Some(existing) => *existing = updated,
             None => limits.push(updated),
         }
@@ -369,14 +431,22 @@ mod tests {
                     {"kind": "weekly_scoped", "percent": 3, "resets_at": null, "scope": {"model": {"display_name": "Fable"}}},
                 ],
                 "spend": {"enabled": true, "percent": 2, "used": {"amount_minor": 233, "currency": "USD", "exponent": 2}},
+                "model_scoped": [{"display_name": "Fable", "utilization": 3, "resets_at": null}],
             },
+        })
+    }
+
+    fn account() -> Account {
+        Account::new(Probe {
+            claude: "claude".into(),
+            cwd: ".".into(),
         })
     }
 
     #[test]
     fn get_usage_maps_to_makis_limits() {
         assert_eq!(
-            usage_view(Some(&usage()), &HashMap::new()),
+            usage_view(Some(&usage()), &HashMap::new(), None),
             json!({"limits": [
                 {"label": "5-hour", "percentage": 89, "reset_at": "2026-11-26T20:29:59+00:00"},
                 {"label": "Weekly", "percentage": 49, "reset_at": "2026-12-01T13:59:59+00:00"},
@@ -389,15 +459,19 @@ mod tests {
     #[test]
     fn windows_stand_in_for_a_missing_limit_list() {
         let mut usage = usage();
-        usage["rate_limits"]["limits"] = json!([]);
+        usage["rate_limits"]
+            .as_object_mut()
+            .unwrap()
+            .remove("limits");
         usage["rate_limits"]["spend"] = Value::Null;
         usage["rate_limits"]["extra_usage"] =
             json!({"is_enabled": true, "utilization": 1.5, "used_credits": 120.0});
         assert_eq!(
-            usage_view(Some(&usage), &HashMap::new()),
+            usage_view(Some(&usage), &HashMap::new(), None),
             json!({"limits": [
                 {"label": "5-hour", "percentage": 89, "reset_at": "2026-11-26T20:29:59+00:00"},
                 {"label": "Weekly", "percentage": 49, "reset_at": "2026-12-01T13:59:59+00:00"},
+                {"label": "Weekly (Fable)", "percentage": 3},
                 {"label": "Usage credits", "percentage": 2, "detail": "$1.20 spent"},
             ]})
         );
@@ -407,7 +481,7 @@ mod tests {
     fn newer_rate_limit_windows_replace_the_matching_limit() {
         let five_hour = json!({"utilization": 0.915, "resetsAt": 1795705800, "status": "allowed"});
         let newer = HashMap::from([("five_hour", &five_hour)]);
-        let view = usage_view(Some(&usage()), &newer);
+        let view = usage_view(Some(&usage()), &newer, None);
         assert_eq!(
             view["limits"][0],
             json!({"label": "5-hour", "percentage": 92, "reset_at": 1795705800000u64})
@@ -416,11 +490,40 @@ mod tests {
     }
 
     #[test]
+    fn the_per_model_window_takes_the_model_name_from_an_earlier_answer() {
+        let scoped = json!({"utilization": 0.41, "resetsAt": 1796000000});
+        let newer = HashMap::from([(SCOPED_WINDOW, &scoped)]);
+        let view = usage_view(Some(&usage()), &newer, Some("Fable"));
+        assert_eq!(
+            view["limits"][2],
+            json!({"label": "Weekly (Fable)", "percentage": 41, "reset_at": 1796000000000u64})
+        );
+        assert_eq!(view["limits"].as_array().unwrap().len(), 4);
+        let unnamed = usage_view(None, &newer, None);
+        assert_eq!(unnamed, json!({"limits": []}));
+    }
+
+    #[test]
+    fn answers_name_the_scoped_model_only_when_there_is_one() {
+        let account = account();
+        let scoped_model = || account.state.lock().unwrap().scoped_model.clone();
+        account.record_usage(usage());
+        assert_eq!(scoped_model().as_deref(), Some("Fable"));
+        account.record_usage(json!({"rate_limits": {"five_hour": {"utilization": 5}}}));
+        assert_eq!(scoped_model().as_deref(), Some("Fable"));
+        account.record_usage(json!({"rate_limits": {"limits": [], "model_scoped": []}}));
+        assert_eq!(scoped_model(), None);
+        account.record_usage(usage());
+        account.record_usage(json!({"rate_limits": {"model_scoped": [
+            {"display_name": "Fable", "utilization": 1},
+            {"display_name": "Opus", "utilization": 2},
+        ]}}));
+        assert_eq!(scoped_model(), None);
+    }
+
+    #[test]
     fn a_rate_limit_event_alone_is_enough() {
-        let account = Account::new(Probe {
-            claude: "claude".into(),
-            cwd: ".".into(),
-        });
+        let account = account();
         assert_eq!(account.usage(), None);
         account.rate_limit(&json!({"unifiedWindows": {
             "five_hour": {"utilization": 0.46, "resetsAt": 1795705800},
