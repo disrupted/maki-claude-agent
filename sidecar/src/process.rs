@@ -15,7 +15,7 @@ use tracing::{debug, info, warn};
 
 use crate::account::Account;
 use crate::anthropic::{ApiError, Config, assistant_message};
-use crate::mcp;
+use crate::{inner_names, mcp};
 
 const STRIPPED_ENV: &[&str] = &[
     "ANTHROPIC_API_KEY",
@@ -306,6 +306,7 @@ pub fn spawn(launch: Launch, account: Arc<Account>) -> io::Result<Handle> {
         streamed: HashSet::new(),
         results: HashMap::new(),
         parked: HashMap::new(),
+        tool_inputs: HashMap::new(),
     };
     let system_file = launch.system_file.clone();
     tokio::spawn(async move {
@@ -343,6 +344,7 @@ struct Actor {
     line: Option<Value>,
     held: Option<Instant>,
     blocks: Vec<Value>,
+    tool_inputs: HashMap<u64, inner_names::Rewriter>,
     last_uuid: Option<String>,
     stop_reason: Option<String>,
     finishing: bool,
@@ -639,16 +641,50 @@ impl Actor {
         match event["type"].as_str() {
             Some("message_start") => {
                 self.blocks.clear();
+                self.tool_inputs.clear();
                 self.last_uuid = None;
                 self.stop_reason = None;
                 self.note_cache(&event["message"]["usage"]);
             }
             Some("content_block_start") => {
+                let index = event["index"].as_u64();
                 let block = &mut event["content_block"];
                 if block["type"] == "tool_use"
                     && let Some(name) = block["name"].as_str()
                 {
                     block["name"] = mcp::strip_prefix(name).to_owned().into();
+                    if let Some(index) = index {
+                        self.tool_inputs
+                            .insert(index, inner_names::Rewriter::default());
+                    }
+                }
+            }
+            Some("content_block_delta") => {
+                if let Some(rewriter) = event["index"]
+                    .as_u64()
+                    .and_then(|i| self.tool_inputs.get_mut(&i))
+                    && let Some(partial) = event["delta"]["partial_json"].as_str()
+                {
+                    let partial = rewriter.push(partial);
+                    if partial.is_empty() {
+                        return Ok(());
+                    }
+                    event["delta"]["partial_json"] = partial.into();
+                }
+            }
+            Some("content_block_stop") => {
+                if let Some(index) = event["index"].as_u64()
+                    && let Some(mut rewriter) = self.tool_inputs.remove(&index)
+                {
+                    let rest = rewriter.finish();
+                    if !rest.is_empty() {
+                        self.send(Out::Event(json!({
+                            "type": "content_block_delta",
+                            "index": index,
+                            "delta": {"type": "input_json_delta", "partial_json": rest},
+                        })))
+                        .await;
+                    }
                 }
             }
             Some("message_delta") => {
@@ -660,7 +696,6 @@ impl Actor {
                 self.finish_message();
                 return Ok(());
             }
-            Some("content_block_delta" | "content_block_stop") => {}
             _ => return Ok(()),
         }
         self.send(Out::Event(event)).await;
@@ -694,6 +729,7 @@ impl Actor {
                 && let Some(name) = block["name"].as_str()
             {
                 block["name"] = mcp::strip_prefix(name).to_owned().into();
+                inner_names::strip(&mut block["input"]);
             }
             self.blocks.push(block);
         }

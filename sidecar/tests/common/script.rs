@@ -122,9 +122,25 @@ impl Script {
     }
 
     pub fn tool_block(self, id: &str, index: u64, tool_id: &str, input: Value) -> Self {
-        self.stream(json!({"type": "content_block_start", "index": index, "content_block": {"type": "tool_use", "id": tool_id, "name": "mcp__maki__read", "input": {}, "caller": {"type": "direct"}}}))
-            .stream(json!({"type": "content_block_delta", "index": index, "delta": {"type": "input_json_delta", "partial_json": input.to_string()}}))
-            .assistant(id, index, json!({"type": "tool_use", "id": tool_id, "name": "mcp__maki__read", "input": input, "caller": {"type": "direct"}}))
+        let text = input.to_string();
+        self.chunked_tool_block(id, index, tool_id, "mcp__maki__read", &[&text])
+    }
+
+    pub fn chunked_tool_block(
+        self,
+        id: &str,
+        index: u64,
+        tool_id: &str,
+        name: &str,
+        chunks: &[&str],
+    ) -> Self {
+        let input: Value = serde_json::from_str(&chunks.concat()).expect("chunks form JSON");
+        let mut script = self.stream(json!({"type": "content_block_start", "index": index, "content_block": {"type": "tool_use", "id": tool_id, "name": name, "input": {}, "caller": {"type": "direct"}}}));
+        for chunk in chunks {
+            script = script.stream(json!({"type": "content_block_delta", "index": index, "delta": {"type": "input_json_delta", "partial_json": chunk}}));
+        }
+        script
+            .assistant(id, index, json!({"type": "tool_use", "id": tool_id, "name": name, "input": input, "caller": {"type": "direct"}}))
             .stream(json!({"type": "content_block_stop", "index": index}))
     }
 

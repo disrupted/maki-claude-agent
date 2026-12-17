@@ -144,3 +144,68 @@ async fn a_conversation_from_maki_stays_on_one_process() {
     assert_eq!(sidecar.logged("importing history"), 0);
     assert_eq!(sidecar.logged("forking claude session"), 0);
 }
+
+#[tokio::test]
+async fn maki_reads_short_names_inside_batch() {
+    let chunks = [
+        r#"{"tool_calls":[{"tool":""#,
+        "mcp__ma",
+        r#"ki__read","parameters":{"path":"a"}},{"tool":"mcp__maki__things__FindItems","parameters":{}}]}"#,
+    ];
+    let wrote: serde_json::Value = serde_json::from_str(&chunks.concat()).unwrap();
+    let script = Script::default()
+        .recv_user(json!([{"type": "text", "text": "batch it"}]))
+        .handshake()
+        .message_start("msg_1")
+        .chunked_tool_block("msg_1", 0, "toolu_b", "mcp__maki__batch", &chunks)
+        .message_end("tool_use")
+        .can_use_tool("perm", "toolu_b", wrote.clone())
+        .tools_call("call", 2, "toolu_b", wrote)
+        .recv_control(
+            "call",
+            json!({"mcp_response": {"id": 2, "result": {"content": [{"type": "text", "text": "A"}]}}}),
+        )
+        .answer("msg_2", "done");
+    let (_dir, sidecar) = start(script);
+    let provider = provider(&sidecar);
+    let session = SessionRef::generate();
+
+    let mut messages = vec![Message::user("batch it".into())];
+    let call = turn(&*provider, &session, &messages).await;
+    let calls: Vec<_> = call
+        .message
+        .content
+        .iter()
+        .filter_map(|b| match b {
+            ContentBlock::ToolUse { name, input, .. } => Some((name.clone(), input.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        calls,
+        [(
+            "batch".to_owned(),
+            json!({"tool_calls": [
+                {"tool": "read", "parameters": {"path": "a"}},
+                {"tool": "things__FindItems", "parameters": {}},
+            ]})
+        )]
+    );
+    messages.push(call.message);
+    messages.push(Message {
+        role: Role::User,
+        content: vec![ContentBlock::ToolResult {
+            tool_use_id: "toolu_b".into(),
+            content: "A".into(),
+            is_error: false,
+            loaded_tools: Vec::new(),
+        }],
+        ..Default::default()
+    });
+    let done = turn(&*provider, &session, &messages).await;
+    assert_eq!(text(&done), "done");
+
+    assert_eq!(sidecar.logged("starting claude session"), 1);
+    assert_eq!(sidecar.logged("forking claude session"), 0);
+    assert_eq!(sidecar.logged("importing history"), 0);
+}

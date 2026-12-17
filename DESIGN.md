@@ -100,6 +100,8 @@ maki's `thinking_display = "updates"` asks the API for empty reasoning and reada
 
 The CLI's own tools are turned off. The sidecar serves maki's tools as an MCP server named `maki` inside the stream-json connection, so there is no extra process or socket. The model sees the tools as `mcp__maki__<name>`. The sidecar strips that prefix before maki sees a tool call, and it passes maki's system prompt to the CLI unchanged.
 
+**Names inside tool input.** Some tools take the names of other tools as input, such as maki's `batch`. The model sometimes copies the prefixed names there, for example `{"tool": "mcp__maki__read"}`, and maki can't resolve them. While any tool call streams, the sidecar drops the prefix from every string value of a `tool` key. It holds back only the characters that could still turn into the prefix, so maki keeps showing the call as it streams. The sidecar applies the same change to its own copy of the answer, so maki's next request still continues the process, and forks still find their branch point. The CLI's saved session keeps what the model wrote. Other values keep the prefix, such as a batched grep for `mcp__maki__read`. maki's system prompt doesn't mention the prefix, because the model then writes the prefixed names more often.
+
 **Parallel calls.** The model can call several tools in one response. The sidecar sends all of them to maki and ends the response. The CLI then asks for the results one by one. Each request waits, or is parked, until maki's next request brings the results.
 
 **Long results.** By default the CLI replaces a long tool result with a short stub that points to a file. maki's results must reach the model whole, so the sidecar raises that limit for every tool. Above the limit the CLI still writes to a file, so the sidecar cuts results that long itself and adds a note with the original size. An import cuts the same way, so the model always sees the same result.
@@ -142,7 +144,7 @@ The plugin is a maki package. `plugin/claude_agent.lua` declares the settings an
 
 The tests run with cargo-nextest through the `mise.toml` tasks.
 
-- **Replay tests** run the sidecar against `fake-claude`, a small binary that follows a script: it sends stream-json lines and checks what it receives. They cover warm turns, forks, imports, parked tools, divergence, aborts, errors, subagents and cleanup. They build each next request the way maki would, keeping only the fields maki's message types keep.
+- **Replay tests** run the sidecar against `fake-claude`, a small binary that follows a script: it sends stream-json lines and checks what it receives. They cover warm turns, forks, imports, parked tools, names inside tool input, divergence, aborts, errors, subagents and cleanup. They build each next request the way maki would, keeping only the fields maki's message types keep.
 - **Plugin tests** in `plugin-tests/` load maki's own crates at the tag of `min_maki_version`. They run the release download in maki's Lua host. One test sends a tool round and a follow-up through maki's own Anthropic provider and checks that one process serves all of it.
 - **Live tests** use the real CLI and spend subscription quota, so they never run in CI. They check forks, warm turns, cache reads, signed thinking, aborts, subagents and the account data. They first check that `claude` has the version that `mise.toml` pins.
 

@@ -218,6 +218,140 @@ async fn parallel_tool_calls_are_parked_until_maki_sends_results() {
     assert_eq!(second.blocks(), [json!({"type": "text", "text": "done"})]);
 }
 
+const BATCH_CHUNKS: [&str; 3] = [
+    r#"{"tool_calls":[{"tool":"mcp__ma"#,
+    r#"ki__read","parameters":{"path":"a"}},{"tool":"read","parameters":{"path":"b"}},"#,
+    r#"{"tool":"mcp__maki__grep","parameters":{"pattern":"mcp__maki__read"}}]}"#,
+];
+const PROBE_CHUNKS: [&str; 1] = [r#"{"tool":"mcp__maki__read","note":"mcp__maki__read"}"#];
+
+fn prefixed_round(script: Script) -> Script {
+    let batch: Value = serde_json::from_str(&BATCH_CHUNKS.concat()).unwrap();
+    let probe: Value = serde_json::from_str(&PROBE_CHUNKS.concat()).unwrap();
+    let result = |id: u64, text: &str| json!({"mcp_response": {"id": id, "result": {"content": [{"type": "text", "text": text}]}}});
+    script
+        .recv_user(text("batch it"))
+        .handshake()
+        .message_start("msg_1")
+        .chunked_tool_block("msg_1", 0, "toolu_b", "mcp__maki__batch", &BATCH_CHUNKS)
+        .can_use_tool("perm_b", "toolu_b", batch.clone())
+        .chunked_tool_block("msg_1", 1, "toolu_p", "mcp__maki__probe", &PROBE_CHUNKS)
+        .message_end("tool_use")
+        .can_use_tool("perm_p", "toolu_p", probe.clone())
+        .tools_call("call_b", 2, "toolu_b", batch)
+        .recv_control("call_b", result(2, "A B"))
+        .tools_call("call_p", 3, "toolu_p", probe)
+        .recv_control("call_p", result(3, "P"))
+        .answer("msg_2", "done")
+}
+
+async fn run_prefixed_round(h: &Harness) -> Vec<Value> {
+    let first = h
+        .sidecar
+        .post(SESSION, &maki_body(json!([user("batch it")])))
+        .await;
+    assert_eq!(first.status, 200, "{:?}", first.error);
+    let deltas: Vec<&str> = first
+        .events
+        .iter()
+        .filter_map(|e| e["delta"]["partial_json"].as_str())
+        .collect();
+    assert_eq!(deltas[0], r#"{"tool_calls":[{"tool":""#);
+    let caller = json!({"type": "direct"});
+    assert_eq!(
+        first.blocks(),
+        [
+            json!({"type": "tool_use", "id": "toolu_b", "name": "batch", "caller": caller, "input": {"tool_calls": [
+                {"tool": "read", "parameters": {"path": "a"}},
+                {"tool": "read", "parameters": {"path": "b"}},
+                {"tool": "grep", "parameters": {"pattern": "mcp__maki__read"}},
+            ]}}),
+            json!({"type": "tool_use", "id": "toolu_p", "name": "probe", "caller": caller, "input": {
+                "tool": "read", "note": "mcp__maki__read",
+            }}),
+        ]
+    );
+
+    let results = json!({"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "toolu_b", "content": "A B"},
+        {"type": "tool_result", "tool_use_id": "toolu_p", "content": "P"},
+    ]});
+    let mut history = vec![user("batch it"), first.assistant(), results];
+    let done = h.sidecar.post(SESSION, &maki_body(json!(history))).await;
+    assert_eq!(done.status, 200, "{:?}", done.error);
+    assert_eq!(done.blocks(), text("done").as_array().unwrap().clone());
+    history.push(done.assistant());
+    history
+}
+
+#[tokio::test]
+async fn prefixed_names_in_tool_input_reach_maki_short_and_stay_warm() {
+    let script = prefixed_round(Script::default())
+        .recv_user(text("again"))
+        .answer("msg_3", "bye");
+    let h = start(&[script], &[]);
+
+    let mut history = run_prefixed_round(&h).await;
+    history.push(user("again"));
+    let bye = h.sidecar.post(SESSION, &maki_body(json!(history))).await;
+    assert_eq!(bye.status, 200, "{:?}", bye.error);
+    assert_eq!(bye.blocks(), text("bye").as_array().unwrap().clone());
+
+    assert_eq!(h.sidecar.logged("starting claude session"), 1);
+    assert_eq!(h.sidecar.logged("importing history"), 0);
+    assert_eq!(h.sidecar.logged("forking claude session"), 0);
+}
+
+#[tokio::test]
+async fn a_rewind_after_prefixed_names_forks_the_saved_session() {
+    let first = prefixed_round(Script::default())
+        .recv_user(text("again"))
+        .answer("msg_3", "two");
+    let rewound = Script::default()
+        .forked_at("msg_2-0")
+        .recv_user(text("other"))
+        .handshake()
+        .answer("msg_4", "three");
+    let h = start(&[first, rewound], &[]);
+
+    let history = run_prefixed_round(&h).await;
+    let again = [history.clone(), vec![user("again")]].concat();
+    let two = h.sidecar.post(SESSION, &maki_body(json!(again))).await;
+    assert_eq!(two.blocks(), text("two").as_array().unwrap().clone());
+
+    let other = [history, vec![user("other")]].concat();
+    let three = h.sidecar.post(SESSION, &maki_body(json!(other))).await;
+    assert_eq!(three.status, 200, "{:?}", three.error);
+    assert_eq!(three.blocks(), text("three").as_array().unwrap().clone());
+    assert_eq!(h.sidecar.logged("forking claude session"), 1);
+    assert_eq!(h.sidecar.logged("importing history"), 0);
+}
+
+#[tokio::test]
+async fn a_restart_after_prefixed_names_forks_the_saved_session() {
+    let mut h = start(&[prefixed_round(Script::default())], &[]);
+    let history = run_prefixed_round(&h).await;
+
+    let after_restart = Script::default()
+        .forked_at("msg_1-1")
+        .recv_held(json!([
+            {"type": "tool_result", "tool_use_id": "toolu_b", "content": text("A B")},
+            {"type": "tool_result", "tool_use_id": "toolu_p", "content": text("P")},
+        ]))
+        .handshake()
+        .held_ack()
+        .recv_assistant(text("done"))
+        .recv_user(text("more"))
+        .answer("msg_3", "four");
+    h.restart(&[after_restart], &[]);
+    let more = [history, vec![user("more")]].concat();
+    let four = h.sidecar.post(SESSION, &maki_body(json!(more))).await;
+    assert_eq!(four.status, 200, "{:?}", four.error);
+    assert_eq!(four.blocks(), text("four").as_array().unwrap().clone());
+    assert_eq!(h.sidecar.logged("forking claude session"), 1);
+    assert_eq!(h.sidecar.logged("importing history"), 0);
+}
+
 fn text(text: &str) -> Value {
     json!([{"type": "text", "text": text}])
 }

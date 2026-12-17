@@ -3,6 +3,7 @@ mod anthropic;
 mod client;
 mod history;
 mod index;
+mod inner_names;
 mod mcp;
 mod process;
 mod registry;
