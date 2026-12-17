@@ -108,7 +108,7 @@ The CLI's own tools are turned off. The sidecar serves maki's tools as an MCP se
 
 **Permissions.** maki has already decided whether a tool may run. The sidecar allows every permission request from the CLI.
 
-**Changed tool lists.** When maki's tools change between turns, the sidecar tells the CLI to reload them. If the CLI doesn't, the process is stopped and the request forks.
+**Changed tool lists.** When maki's tools change between turns, the sidecar tells the CLI to reload them. If the CLI doesn't, or the change comes with tool results, the process is stopped and the request forks. Both ways, the CLI puts the new tools into the tool list of the request. The API then writes the whole cache again and drops older thinking, because its signature is bound to the request before it. maki loads deferred MCP tools this way for plugin providers, so each tool that `tool_search` loads costs one cache rebuild. Set maki's `defer_tools` above the number of MCP tools to send them all from the start.
 
 ## When things go wrong
 
