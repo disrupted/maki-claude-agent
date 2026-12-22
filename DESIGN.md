@@ -118,7 +118,7 @@ The CLI's own tools are turned off. The sidecar serves maki's tools as an MCP se
 
 **Abort.** maki aborts a turn by closing the connection. The sidecar only notices this when it writes, so it sends a ping every 2 seconds while the CLI is quiet. It then interrupts the CLI and stops the process, because the CLI keeps the cut-off answer in its history.
 
-**Silence.** A turn without any output from the CLI for 10 minutes fails. Parked tool calls don't count, because no model call is running then.
+**Silence.** A turn without any output from the CLI for 10 minutes fails. Parked tool calls don't count, because no model call is running then. The CLI's `keep_alive` lines don't count as output, because they say nothing about the model call.
 
 ## The Lua plugin
 

@@ -398,10 +398,7 @@ impl Actor {
             let tools_deadline = self.tools_wait.as_ref().map(|(at, _)| *at);
             let step = tokio::select! {
                 line = lines.next_line() => match line {
-                    Ok(Some(line)) => {
-                        self.last_output = Instant::now();
-                        self.on_line(&line).await
-                    }
+                    Ok(Some(line)) => self.on_line(&line).await,
                     Ok(None) => Err(fail(self.exit_message("claude exited").await)),
                     Err(err) => Err(fail(format!("reading from claude failed: {err}"))),
                 },
@@ -591,6 +588,9 @@ impl Actor {
             debug!("non-JSON line from claude: {line}");
             return Ok(());
         };
+        if event["type"] != "keep_alive" {
+            self.last_output = Instant::now();
+        }
         if !event["parent_tool_use_id"].is_null() {
             return Ok(());
         }

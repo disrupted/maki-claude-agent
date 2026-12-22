@@ -862,14 +862,19 @@ async fn a_cancelled_turn_interrupts_claude_and_the_next_request_forks() {
 
 #[tokio::test]
 async fn a_quiet_claude_gets_pings_and_then_a_timeout() {
-    let script = Script::default()
+    let mut script = Script::default()
         .recv_user(text("hi"))
         .handshake()
         .step(json!({"sleep_ms": 2500}))
         .answer("msg_1", "one")
         .recv_user(text("again"))
-        .message_start("msg_2")
-        .step(json!({"sleep_ms": 10000}));
+        .message_start("msg_2");
+    for _ in 0..8 {
+        script = script
+            .step(json!({"sleep_ms": 1000}))
+            .send(json!({"type": "keep_alive"}));
+    }
+    let script = script.answer("msg_2", "two");
     let h = start_with(&[script], &[], &["--silence-timeout-secs", "4"]);
     let one = h
         .sidecar
