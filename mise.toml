@@ -1,6 +1,6 @@
 [tools]
 # bump only after `mise run test:live` passes on the new version, together with TESTED_CLI in sidecar/src/main.rs
-claude = "2.1.331"
+claude = "2.1.354"
 rust = { version = "1.100.0", components = ["clippy", "rustfmt"] }
 cargo-nextest = "latest"
 stylua = "2.6.0"

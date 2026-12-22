@@ -27,7 +27,7 @@ use registry::{Registry, Settings};
 use server::AppState;
 
 const PARENT_POLL: Duration = Duration::from_secs(1);
-const TESTED_CLI: &str = "2.1.331";
+const TESTED_CLI: &str = "2.1.354";
 const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Parser)]

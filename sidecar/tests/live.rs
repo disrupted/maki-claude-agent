@@ -6,7 +6,7 @@ use common::cli::{Cli, Project};
 use common::sidecar::{Reply, Sidecar};
 use serde_json::{Value, json};
 
-const MODEL: &str = "claude-sonnet-5-5";
+const MODEL: &str = "claude-sonnet-5-6";
 const OTHER_MODEL: &str = "claude-haiku-5-5";
 const FORKED: &str = "forking claude session";
 const STARTED: &str = "starting claude session";
@@ -274,7 +274,7 @@ async fn an_import_replays_signed_thinking() {
     let ask = user(
         "Work it out step by step before answering: what is 7^7 mod 13? Answer with the number only.",
     );
-    let first = l.turn(&s, std::slice::from_ref(&ask), "high").await;
+    let first = l.turn(&s, std::slice::from_ref(&ask), "max").await;
     assert!(
         signed(&first.blocks()),
         "{MODEL} produced no signed thinking: {:?}",
