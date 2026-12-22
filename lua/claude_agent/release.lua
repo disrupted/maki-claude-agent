@@ -1,9 +1,9 @@
 return {
-  version = "0.1.5",
+  version = "0.2.0",
   sha256 = {
-    ["aarch64-apple-darwin"] = "1b3f989c35cc5d8c33ab69a453bec285e23485f4ecf1c3667e24a2d31525c2c7",
-    ["x86_64-apple-darwin"] = "ace7d7cb6512b063451663dffacc03645437e4751a7e772cd0a2e8eb70489638",
-    ["aarch64-unknown-linux-musl"] = "02f0ca226073282ccc46276a05ae561c23b06e2fcf4a4a4e31c96a8ff0d71446",
-    ["x86_64-unknown-linux-musl"] = "c1ba3e1372a14bdb83232a8172a3a493d88749f78bc143eae5790221006c6ae0",
+    ["aarch64-apple-darwin"] = "172a7876564eb66c751f48b20e9a7d235608bce14b7bfd9f808f675009ff7e7e",
+    ["x86_64-apple-darwin"] = "b618c17631f662ce4f2c30d041e8abed283810675f9b100c3ffa104c8d0da655",
+    ["aarch64-unknown-linux-musl"] = "a4c160d5c1c086831bb4ae5742a3a30a621454ae60d23a70b986227a337c03a0",
+    ["x86_64-unknown-linux-musl"] = "4e0728fa500407e9a408eb0c11dda1370eef7bfc83aa9a37d50724ae34318bc8",
   },
 }
