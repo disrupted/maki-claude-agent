@@ -20,7 +20,7 @@ maki.pack.add({
 })
 ```
 
-Start maki and approve the plugin. It then downloads its helper binary for your platform from the GitHub release and checks it against a hash. Pick a model such as `claude-agent/claude-opus-5-5`.
+Start maki and approve the plugin. It then downloads its helper binary for your platform from the GitHub release and checks it against a hash. Pick a model such as `claude-agent/claude-opus-5-6`.
 
 If you set `provider.allowed_models`, add `"claude-agent/*"`.
 

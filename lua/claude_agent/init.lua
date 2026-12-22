@@ -7,7 +7,7 @@ local RESTART_DELAY_MS = 500
 local POLL_MS = 20
 local STDERR_TAIL = 20
 local CONTEXT_WINDOW = 1000000
-local DEFAULT_MODEL = "claude-opus-5-5"
+local DEFAULT_MODEL = "claude-opus-5-6"
 local TIERS = { opus = "strong", fable = "strong", sonnet = "medium", haiku = "weak" }
 local MAX_OUTPUT_TOKENS = 128000
 local DECODE = { luanil = { object = true, array = true } }
